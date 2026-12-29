@@ -73,6 +73,12 @@ jobs:
             launcher/src-tauri/target/release/kalamar \
             dist/kalamar/kalamar
 
+          mkdir -p dist/kalamar/resources
+
+          cp launcher/src-tauri/resources/runtime-src.json dist/kalamar/resources/
+
+          cp launcher/src-tauri/resources/runtime-src.tar.gz dist/kalamar/resources/
+
           cp LICENSE* dist/kalamar/
 
           tar -C dist -czf \
