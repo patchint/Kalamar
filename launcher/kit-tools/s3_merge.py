@@ -14,7 +14,95 @@ sys.path.insert(0, str(vendor))
 from extract_exefs import container_entries, common_tickets, nca_inventory, record_offset, require, load_keys
 from extract_romfs import index_romfs
 from extract_update_romfs import copy_range, hactool_prod_keys
+
+def import_verified_romfs(source, output, expected_size):
+    source = Path(source).resolve()
+    receipt_path = Path(str(source) + ".verify.json")
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+
+    require(receipt.get("schema") == 1, "Unsupported receipt schema")
+    require(receipt.get("backend") == "LibHac 0.19.0",
+            "Unsupported verification backend")
+    require(receipt.get("integrity") == "ErrorOnInvalid",
+            "Strict integrity verification required")
+
+    size = source.stat().st_size
+
+    require(size == expected_size, "Unexpected image size")
+    require(size == receipt["size"], "Receipt size mismatch")
+    require(not output.exists(), "Output already exists")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(
+        prefix="verified-import-",
+        dir=output.parent
+    ) as directory:
+        stage = Path(directory) / "result"
+        stage.mkdir()
+
+        image = stage / "romfs.bin"
+        digest = hashlib.sha256()
+
+        with source.open("rb") as src, image.open("xb") as dst:
+            while chunk := src.read(8 << 20):
+                digest.update(chunk)
+                dst.write(chunk)
+
+        require(image.stat().st_size == expected_size,
+                "Imported image size mismatch")
+
+        actual_hash = digest.hexdigest()
+
+        require(
+            actual_hash == receipt["sha256"].lower(),
+            "Imported image hash mismatch"
+        )
+
+        files = index_romfs(image)
+
+        require(bool(files), "Empty filesystem index")
+
+        report = {
+            "status": "pass",
+            "romfs_size": size,
+            "romfs_sha256": actual_hash,
+            "files": files,
+            "verification": {
+                "method": "local-lib-hac-import",
+                "backend": receipt["backend"],
+                "integrity": receipt["integrity"]
+            }
+        }
+
+        (stage / "index.json").write_text(
+            json.dumps(report, indent=1),
+            encoding="utf-8"
+        )
+
+        stage.rename(output)
+
+    print(
+        "Import validated:",
+        size,
+        "bytes,",
+        len(files),
+        "files, SHA256:",
+        actual_hash,
+        flush=True
+    )
+
+
+import_source = os.environ.get("KALAMAR_ROMFS_IMPORT")
+
+if import_source:
+    expected_size = int(os.environ["KALAMAR_ROMFS_IMPORT_SIZE"])
+    import_verified_romfs(import_source, output, expected_size)
+    sys.exit(0)
+
+
 keys = load_keys(keyp)
+
 tickets = {}; inputs = []
 for src, is_up in ((base, False), (update, True)):
     with src.open('rb') as f:
