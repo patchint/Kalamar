@@ -42,6 +42,44 @@ fn check(status: &'static str, code: &'static str) -> FileCheck {
     FileCheck { status, code, params: Vec::new(), size: None, program_size: None }
 }
 
+/// Sidecar next to the resolved image, as used by the import tool.
+fn import_receipt(path: &Path) -> std::path::PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".verify.json");
+    name.into()
+}
+
+/// Do not let installation cleanup remove an import input (including symlink aliases).
+pub fn import_inside_install(path: &Path, root: &Path) -> bool {
+    let image = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let receipt = import_receipt(&image);
+    let receipt = receipt.canonicalize().unwrap_or(receipt);
+    let resolved_root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    path.starts_with(root) || image.starts_with(&resolved_root) || receipt.starts_with(&resolved_root)
+}
+
+/// Cheap preflight; the full hash is checked by the importer during installation.
+pub fn check_romfs_import(path: &Path) -> FileCheck {
+    let bad = || check("bad", "romfs_invalid");
+    if !path.is_absolute() { return bad(); }
+    let Ok(path) = path.canonicalize() else { return bad() };
+    let Ok(meta) = path.metadata() else { return bad() };
+    if !meta.is_file() || meta.len() != CURRENT.romfs_size { return bad(); }
+    let receipt = import_receipt(&path);
+    if !receipt.is_file() { return bad(); }
+    let Ok(f) = std::fs::File::open(receipt) else { return bad() };
+    let mut data = Vec::new();
+    if f.take(65537).read_to_end(&mut data).is_err() || data.len() > 65536 { return bad(); }
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&data) else { return bad() };
+    if v["schema"].as_u64() != Some(1)
+        || v["backend"].as_str() != Some("LibHac 0.19.0")
+        || v["integrity"].as_str() != Some("ErrorOnInvalid")
+        || v["size"].as_u64() != Some(meta.len())
+        || !v["sha256"].as_str().is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    { return bad(); }
+    FileCheck { size: Some(meta.len()), ..check("warn", "romfs_preflight") }
+}
+
 /// Largest content-meta XML read (dump tools write a few hundred bytes).
 const XML_MAX: u64 = 64 * 1024;
 

@@ -20,10 +20,10 @@ import { CopyButton, Modal } from "../ui";
 import { fmtDuration, gb, useW } from "./texts";
 
 type Screen = "welcome" | "files" | "plan" | "install" | "done";
-type FileKind = "base" | "update" | "keys";
+type FileKind = "base" | "update" | "keys" | "romfs";
 const SCREENS: Screen[] = ["welcome", "files", "plan", "install", "done"];
 
-const EMPTY_REQ: InstallRequest = { install_dir: "", base_nsp: "", update_nsp: "", prod_keys: "", jobs: 0, allow_prereqs: false, force_rebuild: false, free_build_files: false, low_priority: false };
+const EMPTY_REQ: InstallRequest = { install_dir: "", romfs_import: "", base_nsp: "", update_nsp: "", prod_keys: "", jobs: 0, allow_prereqs: false, force_rebuild: false, free_build_files: false, low_priority: false };
 
 function Stepper({ at }: { at: Screen }) {
   const { w } = useW();
@@ -96,7 +96,8 @@ export default function Wizard({ reinstall, onExit, firstRun }: { reinstall?: bo
   const [screen, setScreen] = useState<Screen>("welcome");
   const [info, setInfo] = useState<WizardInfo | null>(null);
   const [req, setReq] = useState<InstallRequest>(EMPTY_REQ);
-  const [checks, setChecks] = useState<Record<FileKind, FileCheck | null | "busy">>({ base: null, update: null, keys: null });
+  const [importRomfs, setImportRomfs] = useState(false);
+  const [checks, setChecks] = useState<Record<FileKind, FileCheck | null | "busy">>({ base: null, update: null, keys: null, romfs: null });
   const [dir, setDir] = useState<DirCheck | null>(null);
   const [fieldErr, setFieldErr] = useState<Record<string, string>>({});
   const [plan, setPlan] = useState<InstallPlan | null>(null);
@@ -115,6 +116,7 @@ export default function Wizard({ reinstall, onExit, firstRun }: { reinstall?: bo
         const i = await installApi.info();
         setInfo(i);
         setReq({ ...i.request, jobs: i.request.jobs || 0 });
+        setImportRomfs(!!i.request.romfs_import);
         // A running install, or (from the rail) how the last one ended: ready, or why it stopped.
         const result = wizardIntent.showResult && !!i.snapshot.outcome;
         wizardIntent.showResult = false;
@@ -162,12 +164,32 @@ export default function Wizard({ reinstall, onExit, firstRun }: { reinstall?: bo
     return () => clearTimeout(t);
   }, [req.install_dir, screen]);
 
+  useEffect(() => {
+    if (screen !== "files" || !importRomfs || !req.romfs_import.trim()) return;
+    let active = true;
+    setChecks((c) => ({ ...c, romfs: "busy" }));
+    const t = setTimeout(() => {
+      void installApi.checkFile("romfs", req.romfs_import).then(
+        (r) => { if (active) setChecks((c) => ({ ...c, romfs: r })); },
+        () => { if (active) setChecks((c) => ({ ...c, romfs: { status: "bad", code: "unreadable", params: [], size: null, program_size: null } })); }
+      );
+    }, 300);
+    return () => { active = false; clearTimeout(t); };
+  }, [screen, importRomfs, req.romfs_import]);
+
+  const changeRomfs = (path: string) => {
+    setChecks((c) => ({ ...c, romfs: path.trim() ? "busy" : null }));
+    setReq((q) => ({ ...q, romfs_import: path }));
+  };
   const pick = async (kind: FileKind) => {
-    const filters = kind === "keys"
+    const filters = kind === "romfs" ? [{ name: w("wiz.filter.romfs"), extensions: ["bin"] }] : kind === "keys"
       ? [{ name: w("wiz.filter.keys"), extensions: ["keys"] }, { name: w("wiz.filter.all"), extensions: ["*"] }]
       : [{ name: w("wiz.filter.nsp"), extensions: ["nsp", "xci"] }, { name: w("wiz.filter.all"), extensions: ["*"] }];
     const r = await open({ multiple: false, directory: false, filters, title: w(`wiz.file.${kind}`) });
-    if (typeof r === "string") setReq((q) => ({ ...q, [kind === "base" ? "base_nsp" : kind === "update" ? "update_nsp" : "prod_keys"]: r }));
+    if (typeof r === "string") {
+      if (kind === "romfs") changeRomfs(r);
+      else setReq((q) => ({ ...q, [kind === "base" ? "base_nsp" : kind === "update" ? "update_nsp" : "prod_keys"]: r }));
+    }
   };
   const pickDir = async () => {
     const r = await open({ multiple: false, directory: true, title: w("wiz.file.dir") });
@@ -176,6 +198,7 @@ export default function Wizard({ reinstall, onExit, firstRun }: { reinstall?: bo
 
   const filesNeeded = dir?.needs_files ?? true;
   const filesOk = (["base", "update", "keys"] as FileKind[]).every((k) => { const c = checks[k]; return filesNeeded ? c && c !== "busy" && c.status !== "bad" : c !== "busy" && (!c || c.status !== "bad"); })
+    && (!filesNeeded || !importRomfs || (!!req.romfs_import.trim() && !!checks.romfs && checks.romfs !== "busy" && checks.romfs.status !== "bad"))
     && !!dir && dir.absolute && dir.kind !== "other" && (dir.free == null || dir.free >= dir.need);
 
   const toPlan = async () => {
@@ -344,6 +367,15 @@ export default function Wizard({ reinstall, onExit, firstRun }: { reinstall?: bo
           {dir && !dir.needs_files && <div className="notice notice-ok"><IconCheck width="1.2em" height="1.2em" /><span>{w("wiz.files.notneeded")}</span></div>}
           {upgrade && <div className="notice notice-info"><IconInfo width="1.2em" height="1.2em" /><span>{w("wiz.files.upgrade", { from: upgrade.old_version ?? "", to: gameTo })}</span></div>}
           <div className="card wiz-files">
+            {filesNeeded && <>
+              <label className="check"><input type="checkbox" checked={importRomfs} onChange={(e) => {
+                setImportRomfs(e.target.checked);
+                if (!e.target.checked) changeRomfs("");
+              }} /> {w("wiz.import.mode")}</label>
+              {importRomfs && <FileRow label={w("wiz.file.romfs")} hint={w("wiz.file.romfs.hint")}
+                value={req.romfs_import} pickLabel={w("wiz.file.pick")} onChange={changeRomfs} onPick={() => void pick("romfs")}
+                check={<Check c={checks.romfs} w={w} />} invalid={fieldErr.romfs_import} />}
+            </>}
             <FileRow label={w("wiz.file.base")} hint={w("wiz.file.base.hint")} value={req.base_nsp} pickLabel={w("wiz.file.pick")}
               onChange={(v) => setReq({ ...req, base_nsp: v })} onPick={() => void pick("base")} check={<Check c={checks.base} w={w} />} invalid={fieldErr.base_nsp} />
             <FileRow label={w("wiz.file.update")} hint={w("wiz.file.update.hint")} value={req.update_nsp} pickLabel={w("wiz.file.pick")}

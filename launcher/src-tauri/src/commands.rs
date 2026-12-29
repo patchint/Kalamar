@@ -2010,6 +2010,7 @@ pub fn installer_info(app: AppHandle, state: St) -> WizardInfo {
     let request = InstallRequest {
         install_dir: p.dir.clone().unwrap_or_else(default_install_dir),
         base_nsp: p.base_nsp.clone(),
+        romfs_import: p.romfs_import.clone(),
         update_nsp: p.update_nsp.clone(),
         prod_keys: p.prod_keys.clone(),
         jobs: p.jobs,
@@ -2056,6 +2057,7 @@ pub fn installer_check_file(kind: String, path: String) -> AppResult<installer::
         "base" => installer::nsp::check_base(&p),
         "update" => installer::nsp::check_update(&p),
         "keys" => installer::nsp::check_keys(&p),
+        "romfs" => installer::nsp::check_romfs_import(&p),
         _ => return Err(AppError::InvalidInput(format!("unknown file kind '{kind}'"))),
     })
 }
@@ -2094,6 +2096,7 @@ fn validate_request(r: &InstallRequest) -> AppResult<InstallRequest> {
     r.base_nsp = clean(&r.base_nsp);
     r.update_nsp = clean(&r.update_nsp);
     r.prod_keys = clean(&r.prod_keys);
+    r.romfs_import = clean(&r.romfs_import);
     let dir = PathBuf::from(&r.install_dir);
     let mut bad = Vec::new();
     if !dir.is_absolute() || dir.parent().is_none() || r.install_dir.len() > 200 {
@@ -2112,6 +2115,19 @@ fn validate_request(r: &InstallRequest) -> AppResult<InstallRequest> {
             bad.push(FieldError { key: key.into(), message: "file_missing".into() });
         } else if dir.is_absolute() && ["src", "work", "logs"].iter().any(|d| pb.starts_with(dir.join(d))) {
             bad.push(FieldError { key: key.into(), message: "file_inside_install".into() });
+        }
+    }
+    if !r.romfs_import.is_empty() && !installer::Layout::new(&dir).romfs_done() {
+        let path = Path::new(&r.romfs_import);
+        let message = if r.romfs_import.len() > 1024 || r.romfs_import.contains('\0') || !path.is_absolute() {
+            Some("romfs_invalid")
+        } else if installer::nsp::import_inside_install(path, &dir) {
+            Some("file_inside_install")
+        } else if installer::nsp::check_romfs_import(path).status == "bad" {
+            Some("romfs_invalid")
+        } else { None };
+        if let Some(message) = message {
+            bad.push(FieldError { key: "romfs_import".into(), message: message.into() });
         }
     }
     if !bad.is_empty() {
@@ -2250,6 +2266,7 @@ pub fn start_install(app: &AppHandle, state: &AppState, request: InstallRequest)
         c.install = config::InstallPrefs {
             dir: Some(r.install_dir.clone()),
             base_nsp: r.base_nsp.clone(),
+            romfs_import: r.romfs_import.clone(),
             update_nsp: r.update_nsp.clone(),
             prod_keys: r.prod_keys.clone(),
             jobs: r.jobs,

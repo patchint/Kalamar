@@ -15,7 +15,29 @@ from extract_exefs import container_entries, common_tickets, nca_inventory, reco
 from extract_romfs import index_romfs
 from extract_update_romfs import copy_range, hactool_prod_keys
 
-def import_verified_romfs(source, output, expected_size):
+def try_reflink(src, dst):
+    """Clone file data on Linux if supported; never substitute a hard link."""
+    if not sys.platform.startswith("linux"):
+        return False
+    import errno
+    import fcntl
+
+    ficlone = getattr(fcntl, "FICLONE", None)
+    if ficlone is None:
+        return False
+    try:
+        fcntl.ioctl(dst.fileno(), ficlone, src.fileno())
+    except OSError as exc:
+        # Unsupported filesystem/cross-device clone: copy normally.
+        # Other errors (I/O, out of space, etc.) must not be hidden.
+        if exc.errno not in (errno.EXDEV, errno.EOPNOTSUPP, errno.ENOTTY,
+                             errno.EINVAL, errno.ENOSYS):
+            raise
+        return False
+    return True
+
+
+def import_verified_romfs(source, output, expected_size, force_copy=False):
     source = Path(source).resolve()
     receipt_path = Path(str(source) + ".verify.json")
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
@@ -35,24 +57,39 @@ def import_verified_romfs(source, output, expected_size):
     output.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(
-        prefix="verified-import-",
+        prefix="update-merge-",
         dir=output.parent
     ) as directory:
         stage = Path(directory) / "result"
         stage.mkdir()
 
         image = stage / "romfs.bin"
-        digest = hashlib.sha256()
-
-        with source.open("rb") as src, image.open("xb") as dst:
-            while chunk := src.read(8 << 20):
-                digest.update(chunk)
-                dst.write(chunk)
+        with source.open("rb") as src, image.open("x+b") as dst:
+            cloned = not force_copy and try_reflink(src, dst)
+            if cloned:
+                print("RomFS import transfer: reflink (CoW); checking SHA-256", flush=True)
+                require(os.fstat(dst.fileno()).st_size == expected_size,
+                        "Imported image size mismatch")
+                dst.seek(0)
+                actual_hash = hashlib.file_digest(dst, "sha256").hexdigest()
+            else:
+                print("RomFS import transfer: copy", flush=True)
+                # A failed clone must never leave bytes in the fallback destination.
+                dst.seek(0)
+                dst.truncate(0)
+                src.seek(0)
+                digest = hashlib.sha256()
+                count = 0
+                while chunk := src.read(min(8 << 20, expected_size - count + 1)):
+                    count += len(chunk)
+                    require(count <= expected_size, "Imported image grew during copy")
+                    digest.update(chunk)
+                    dst.write(chunk)
+                require(count == expected_size, "Imported image size mismatch")
+                actual_hash = digest.hexdigest()
 
         require(image.stat().st_size == expected_size,
                 "Imported image size mismatch")
-
-        actual_hash = digest.hexdigest()
 
         require(
             actual_hash == receipt["sha256"].lower(),
@@ -93,12 +130,26 @@ def import_verified_romfs(source, output, expected_size):
     )
 
 
-import_source = os.environ.get("KALAMAR_ROMFS_IMPORT")
-
-if import_source:
-    expected_size = int(os.environ["KALAMAR_ROMFS_IMPORT_SIZE"])
-    import_verified_romfs(import_source, output, expected_size)
-    sys.exit(0)
+# Explicit wizard choices override the legacy environment interface.
+options = sys.argv[7:]
+import_source = None
+expected_size = None
+try:
+    if "--romfs-import" in options:
+        pos = options.index("--romfs-import")
+        import_source = options[pos + 1]
+        expected_size = int(options[pos + 2])
+    elif "--standard" not in options:
+        import_source = os.environ.get("KALAMAR_ROMFS_IMPORT")
+        if import_source:
+            expected_size = int(os.environ["KALAMAR_ROMFS_IMPORT_SIZE"])
+    if import_source:
+        import_verified_romfs(import_source, output, expected_size,
+                              force_copy="--copy-import" in options)
+        sys.exit(0)
+except Exception as exc:
+    print("RomFS import failed:", exc, file=sys.stderr, flush=True)
+    sys.exit(44)
 
 
 keys = load_keys(keyp)
@@ -108,7 +159,13 @@ for src, is_up in ((base, False), (update, True)):
     with src.open('rb') as f:
         kind, entries = container_entries(f, src.stat().st_size)
         tickets.update(common_tickets(f, entries))
-        progs = [(r, h) for r, h in nca_inventory(f, entries, keys) if r['content_type'] == 0]
+        try:
+            progs = [(r, h) for r, h in nca_inventory(f, entries, keys) if r['content_type'] == 0]
+        except ValueError as exc:
+            if str(exc) != "NCA section out of bounds":
+                raise
+            print("NCA section out of bounds (possibly sparse storage; not proof of corruption).", file=sys.stderr, flush=True)
+            sys.exit(45)
         require(len(progs) == 1, 'one Program NCA expected')
         inputs.append((src, *progs[0]))
         print(src.name, 'program', progs[0][0]['name'], progs[0][0]['size'], flush=True)

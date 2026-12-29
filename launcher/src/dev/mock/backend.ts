@@ -273,7 +273,7 @@ function endSoon() {
 
 function wizardInfo(): any {
   return {
-    request: { install_dir: DIR, base_nsp: "D:\\Files\\base-game.nsp", update_nsp: "D:\\Files\\update.nsp", prod_keys: "D:\\Files\\prod.keys", jobs: 0, allow_prereqs: false, force_rebuild: false, free_build_files: false, low_priority: false },
+    request: { install_dir: DIR, romfs_import: "", base_nsp: "D:\\Files\\base-game.nsp", update_nsp: "D:\\Files\\update.nsp", prod_keys: "D:\\Files\\prod.keys", jobs: 0, allow_prereqs: false, force_rebuild: false, free_build_files: false, low_priority: false },
     pending: S.install === "pending", snapshot: snap, bundle: { commit: "4cb0304a1e9f6b2d", files: 1834, bytes: 42_000_000, sha256: "" },
     bundle_error: null, default_jobs: 8, cpus: 16, ram: 32 * 2 ** 30, state_finished: ready ? true : null, needs_reboot: false, last_error: null,
     existing: S.wiz === "existing" || ready ? [{ dir: DIR, kind: "wizard", game_root: ROOT, exe: ready || S.wiz === "existing", exefs: true, romfs: true, lift: true, objects: true, xlate: true, venv: true, source: "0c924ab", launcher_data: null, needs_files: S.ver, previous: !S.ver, saves: true, old_version: S.ver ? "11.3.0" : null }] : [],
@@ -851,7 +851,7 @@ export async function handle(cmd: string, args: any): Promise<any> {
       return { game_from: null, game_to: "12.0.1", disk_need: 0, old_bytes: 0, install_dir: DIR, available: S.update, installed_source: "0c924ab", bundled_commit: "4cb0304a1e9f", redo: updatePreview.lift ? ["lift", "compile"] : ["compile"], update: S.update ? updatePreview : null, eta: offered.eta, eta_max: offered.eta_max, at_close: atClose };
     case "installer_at_close": atClose = !!args.request; return atClose;
     case "notify_attention": return false;
-    case "installer_check_file": return { status: "ok", code: args.kind === "keys" ? "keys_ok" : args.kind === "base" ? "base_ok" : "update_ok", params: [["count", "142"]], size: 6e9, program_size: 1e8 };
+    case "installer_check_file": return { status: "ok", code: args.kind === "romfs" ? "romfs_preflight" : args.kind === "keys" ? "keys_ok" : args.kind === "base" ? "base_ok" : "update_ok", params: [["count", "142"]], size: 6e9, program_size: 1e8 };
     case "installer_check_dir": return { kind: "new", free: 214e9, need: 65e9, absolute: true, needs_files: true };
     case "installer_plan": return plan();
     case "installer_start": return startInstall();

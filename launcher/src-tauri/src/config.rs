@@ -67,6 +67,7 @@ impl Default for UiPrefs {
 #[serde(default)]
 pub struct InstallPrefs {
     pub dir: Option<String>,
+    pub romfs_import: String,
     pub base_nsp: String,
     pub update_nsp: String,
     pub prod_keys: String,

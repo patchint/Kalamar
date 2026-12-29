@@ -251,3 +251,27 @@ open, an update on trial or a file in use: the old folder serves this session an
 Settings > Launcher, keeping each server's session byte for byte and unread; rejected files go to
 `migration-rejected\`. Remembered UI choices are in `config.json` (`ui`). The game's settings file is `kalamar.ini`, else `totk.ini`
 (`install::ini_path`).
+
+### Optional local RomFS import
+
+On the **Your files** page select **Import an existing RomFS image**, then select the image
+from your own dump. Keep the corresponding `<image>.verify.json` report beside the image,
+outside the install directory. The standard base, update and keys fields are still required.
+Existing extracted installation data is reused if already present.
+
+The wizard checks the expected version's image size and receipt structure before starting.
+The actual copy is checked against the receipt's SHA-256 and indexed by the existing import
+tool. This proves consistency with a local receipt, not independent authenticity. The
+original image is not modified. On Linux the importer first attempts a filesystem reflink
+(copy-on-write cloning) when the source and destination filesystem support it. The resulting
+file has an independent inode and is still read and hashed in full. If the clone is unsupported
+or the files are on different filesystems, the normal copy is used; other I/O failures remain
+errors. The direct script's `--copy-import` option forces the ordinary copy. The wizard keeps a
+conservative free-space check for the fallback path.
+
+The wizard supplies the import parameters explicitly;
+the regular mode uses its normal extraction and ignores legacy environment variables.
+
+An out-of-bounds NCA section is reported separately, with sparse storage as one possible
+cause (not a definitive diagnosis). This import option does not implement native sparse
+storage support in hactool.

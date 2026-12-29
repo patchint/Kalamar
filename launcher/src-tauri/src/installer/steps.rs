@@ -30,6 +30,8 @@ pub(super) fn merge_failure(exit_code: i32) -> &'static str {
         42 => "update_damaged",
         43 => "dumps_damaged",
         40 => "data_check_failed",
+        44 => "romfs_import_failed",
+        45 => "romfs_bounds",
         _ => "merge_failed",
     }
 }
@@ -78,6 +80,12 @@ impl Run {
             // nothing needs the player's dumps or keys again.
             self.log("    the extracted game code and data are already here: your files are not needed");
             return self.checks_machine(warnings);
+        }
+        if !self.lay.romfs_done() && !self.req.romfs_import.is_empty() {
+            let path = Path::new(&self.req.romfs_import);
+            if nsp::import_inside_install(path, &self.lay.root) || nsp::check_romfs_import(path).status == "bad" {
+                return Err(Fail::new("romfs_import_failed"));
+            }
         }
         let files = [("base", &self.req.base_nsp), ("update", &self.req.update_nsp), ("keys", &self.req.prod_keys)];
         for (which, p) in files {
@@ -409,6 +417,13 @@ impl Run {
         if self.lay.romfs_done() {
             return Ok(Flow::Skipped);
         }
+        let importing = !self.req.romfs_import.is_empty();
+        if importing {
+            let path = Path::new(&self.req.romfs_import);
+            if nsp::import_inside_install(path, &self.lay.root) || nsp::check_romfs_import(path).status == "bad" {
+                return Err(Fail::new("romfs_import_failed"));
+            }
+        }
         self.remove_merge_temps();
         let romfs = self.lay.romfs();
         sys::remove_all(&romfs).map_err(|e| Fail::io("romfs", e))?;
@@ -430,13 +445,19 @@ impl Run {
             s(&romfs),
             s(&self.lay.vendor()),
         ];
+        if importing {
+            args.extend(["--romfs-import".into(), self.req.romfs_import.clone(), gamever::CURRENT.romfs_size.to_string()]);
+        } else {
+            // A wizard selection takes precedence over legacy shell variables.
+            args.push("--standard".into());
+        }
         if in_place {
             // hactool reads the two Program NCAs inside the NSP files: no copy is written.
             args.push("--in-place".into());
         }
         let (base, upd) = self.nsp_sizes;
         let copies = if in_place { 0 } else { (base + upd).max(1) };
-        let image = if self.update_known { gamever::CURRENT.romfs_size } else { upd + upd / 3 };
+        let image = if importing || self.update_known { gamever::CURRENT.romfs_size } else { upd + upd / 3 };
         let total = (copies + image) as f64;
         let lay = self.lay.clone();
         let (vpy, root) = (self.venv_py(), self.lay.root.clone());
@@ -451,7 +472,7 @@ impl Run {
             }
             // The image is written there by hactool, still open: its size from the file itself.
             let written: u64 = temps.iter().map(|t| sys::dir_size_live(t)).sum();
-            p.stage = Some(if written < copies { "copy".into() } else { "hactool".into() });
+            p.stage = Some(if importing || written < copies { "copy".into() } else { "hactool".into() });
             p.fraction = Some((written as f64 / total * 0.93).min(0.93));
             p.detail = Some(format!("{:.1}/{:.1}", written as f64 / 1e9, total / 1e9));
         };
@@ -2637,7 +2658,9 @@ mod merge_failure_tests {
         assert_eq!(merge_failure(42), "update_damaged");
         assert_eq!(merge_failure(43), "dumps_damaged");
         assert_eq!(merge_failure(40), "data_check_failed");
-        for other in [1, 2, 3, -1, 39, 44, 0] {
+        assert_eq!(merge_failure(44), "romfs_import_failed");
+        assert_eq!(merge_failure(45), "romfs_bounds");
+        for other in [1, 2, 3, -1, 39, 0] {
             assert_eq!(merge_failure(other), "merge_failed");
         }
     }

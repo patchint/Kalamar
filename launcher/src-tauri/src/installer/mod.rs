@@ -328,6 +328,8 @@ impl Layout {
 #[serde(default)]
 pub struct InstallRequest {
     pub install_dir: String,
+    /// Optional local image; empty uses the ordinary merge.
+    pub romfs_import: String,
     pub base_nsp: String,
     pub update_nsp: String,
     pub prod_keys: String,
@@ -918,6 +920,7 @@ impl Run {
     /// shipped tools builds it from the engine's source, always with `range.patch` (`build_hactool.py`), and
     /// `s3_merge.py` checks that it really read them in place.
     fn merge_in_place(&self) -> bool {
+        if !self.req.romfs_import.is_empty() { return true; }
         match &self.shipped {
             Some(t) => t.manifest.hactool_ranges && t.has(prebuilt::HACTOOL),
             None => cfg!(not(windows)),

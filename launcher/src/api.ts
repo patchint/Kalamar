@@ -327,7 +327,7 @@ export type StepId =
   | "checks" | "prereqs" | "sources" | "python" | "exefs" | "hactool" | "romfs" | "lift" | "compile" | "xlate" | "keys" | "layout" | "selftest" | "cleanup";
 export interface InstallRequest {
   install_dir: string; base_nsp: string; update_nsp: string; prod_keys: string; jobs: number; allow_prereqs: boolean; force_rebuild: boolean;
-  free_build_files: boolean; low_priority: boolean;
+  free_build_files: boolean; low_priority: boolean; romfs_import: string;
 }
 /** What an update redoes to the generated C and the objects (installer/incremental.rs `UpdatePreview`). */
 export interface UpdatePreview {
@@ -410,7 +410,7 @@ export interface UninstallReport { removed: string[]; kept: string[]; freed: num
 
 export const installApi = {
   info: () => call<WizardInfo>("installer_info"),
-  checkFile: (kind: "base" | "update" | "keys", path: string) => call<FileCheck>("installer_check_file", { kind, path }),
+  checkFile: (kind: "base" | "update" | "keys" | "romfs", path: string) => call<FileCheck>("installer_check_file", { kind, path }),
   checkDir: (path: string) => call<DirCheck>("installer_check_dir", { path }),
   plan: (request: InstallRequest) => call<InstallPlan>("installer_plan", { request }),
   updateCheck: () => call<UpdateCheck | null>("installer_update_check"),
